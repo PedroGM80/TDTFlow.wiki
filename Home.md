@@ -9,7 +9,6 @@
 - **[[Architecture]]** - Deep dive into the app structure and design patterns
 - **[[Tech Stack]]** - Technologies and dependencies used
 - **[[Development]]** - Guide for developers contributing to the project
-- **[[Android Auto & Automotive OS]]** - Special features for car platforms
 - **[[Troubleshooting]]** - Common issues and solutions
 
 ## Key Features
@@ -20,7 +19,7 @@
 ⭐ **Favorites** - Save your favorite channels with DataStore  
 🌙 **Multi-Theme Support** - Light, Dark, and System themes  
 🌍 **Multilingual** - Spanish, English, and Catalan  
-📱 **Multi-Platform** - Phone, Tablet, Android TV, Android Auto, Automotive OS  
+📱 **Multi-Platform** - Phone, Tablet, Android TV  
 
 ## Project Structure
 
