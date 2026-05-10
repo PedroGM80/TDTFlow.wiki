@@ -4,17 +4,19 @@
 
 Before you can build and run TDTFlow, make sure you have the following installed:
 
-- **Android Studio** - Ladybug or newer
-- **JDK 21** - Required by Gradle 9
-- **Android Device / Emulator** - API 24 or higher
+- **Android Studio** — Ladybug or newer
+- **JDK 21** — Required by Gradle 9 / Android Gradle Plugin 9
+- **Android device or emulator** — API 24 or higher
+- **(Optional) Android TV emulator** — to test the TV UI
+- **(Optional) Chromecast device** — to test Google Cast
 
 ## Installation & Setup
 
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/pedrogm/tdtflow.git
-cd tdtflow
+git clone https://github.com/PedroGM80/TDTFlow.git
+cd TDTFlow
 ```
 
 ### 2. Build the Debug APK
@@ -23,93 +25,100 @@ cd tdtflow
 ./gradlew assembleDebug
 ```
 
-This will compile the app in debug mode, useful for testing and development.
+This compiles the app in debug mode — useful for testing and development.
 
-### 3. Install on Device/Emulator
+### 3. Install on Device / Emulator
 
 ```bash
 ./gradlew installDebug
 ```
 
-This command will automatically build and install the app on your connected device or running emulator.
+Automatically builds and installs the app on your connected device or running emulator.
 
-### 4. Run All Tests
+### 4. Run the Tests
 
 ```bash
-./gradlew test
+./gradlew :app:test                # ViewModel, filter logic, options
+./gradlew :domain:test             # UseCases
+./gradlew :data:test               # Repository, mapper, cache, merge
+./gradlew :app:connectedAndroidTest  # Compose UI tests (device / emulator)
+./gradlew jacocoTestReport         # Aggregate JaCoCo XML + HTML report
+./gradlew lint                     # Android Lint + Codacy analysis
 ```
-
-This runs all unit tests in the project to ensure everything is working correctly.
 
 ## Project Structure
 
-The TDTFlow project is organized into three main modules following **Clean Architecture**:
+The TDTFlow project is organised into three main modules following Clean Architecture:
 
 ```
 TDTFlow/
-├── app/           # Presentation layer (Jetpack Compose UI, ViewModels, Hilt config)
-├── domain/        # Business logic (UseCases, Domain Models, Repository interfaces)
-├── data/          # Data layer (Ktor client, DataStore, Repository implementations, Fallback data)
-└── gradle/        # Gradle configuration and build scripts
+├── app/      # Presentation layer (Compose UI, ViewModels, Hilt, PlaybackService)
+├── domain/   # Business logic (Pure Kotlin · UseCases · Domain Models · Repository interfaces)
+├── data/     # Data layer (Ktor · Room · DataStore · ChannelMapper · FallbackChannels)
+└── gradle/   # Gradle configuration and build scripts
 ```
 
 ### Module Responsibilities
 
-- **:app** - UI Layer with Compose, ViewModels, dependency injection setup
-- **:domain** - Pure Kotlin business logic with no Android dependencies
-- **:data** - Data sources, network requests, local persistence
+- **`:app`** — UI layer with Compose, ViewModels, Hilt setup, navigation, player and `PlaybackService`
+- **`:domain`** — Pure Kotlin business logic with no Android dependencies
+- **`:data`** — Data sources, network requests (Ktor), local persistence (Room + DataStore), fallback data
 
 ## Running the App
 
-After installing, the app will appear in your launcher. You can:
+After installing, the app appears in your launcher. You can:
 
-1. **Launch from Android Studio** - Run → Select device → Run 'app'
-2. **Launch from Device** - Find TDTFlow in your app drawer
-3. **Test on Emulator** - AVD Manager → Create device (API 24+) → Run
+- **Launch from Android Studio** — Run → Select device → Run `app`
+- **Launch from device** — Find _TDTFlow_ in your app drawer
+- **Test on Android TV** — Connect an Android TV device or start an Android TV emulator (API 24+). The app **automatically launches `TvActivity`** when `UI_MODE_TYPE_TELEVISION` is detected.
+
+### Testing Google Cast
+
+1. Connect your test device and a Chromecast (or Cast-compatible Smart TV) to the **same Wi-Fi network**.
+2. Open the app and start playing any channel.
+3. Tap the **Cast button** in the player header.
+4. Select the target receiver — playback is routed to the Cast session.
 
 ## Development Workflow
 
 ### Making Changes
 
-1. Edit files in the appropriate module (app, domain, or data)
+1. Edit files in the appropriate module (`app`, `domain`, or `data`)
 2. Run unit tests: `./gradlew test`
-3. Build and test: `./gradlew installDebug`
-4. Use Android Studio's **Logcat** to debug and view logs
+3. Build and install: `./gradlew installDebug`
+4. Use Android Studio's Logcat to inspect runtime behaviour
 
 ### Common Gradle Commands
 
-| Command | Purpose |
-|---------|---------|
-| `./gradlew assembleDebug` | Build debug APK |
-| `./gradlew installDebug` | Build and install on device |
-| `./gradlew test` | Run all unit tests |
-| `./gradlew lint` | Run static code analysis |
-| `./gradlew clean` | Clean build artifacts |
+| Command                                | Purpose                                |
+| -------------------------------------- | -------------------------------------- |
+| `./gradlew assembleDebug`              | Build debug APK                        |
+| `./gradlew installDebug`               | Build and install on device            |
+| `./gradlew test`                       | Run all unit tests                     |
+| `./gradlew :app:connectedAndroidTest`  | Run Compose UI tests on device         |
+| `./gradlew jacocoTestReport`           | Aggregate coverage report              |
+| `./gradlew lint`                       | Run Android Lint + Codacy SARIF        |
+| `./gradlew clean`                      | Clean build artifacts                  |
 
-## Testing Android Auto
+## CI / CD
 
-To test the Android Auto integration:
+The GitHub Actions pipeline runs on every push / pull request:
 
-1. Enable **Developer options** in the Android Auto phone app
-2. Connect your phone via USB to your computer
-3. Launch the **Desktop Head Unit (DHU)** from Android Studio or manually:
+1. **Lint** (Codacy SARIF + Android Lint)
+2. **Unit tests** + JaCoCo coverage upload
+3. **Release AAB** with keystore signing (master / develop / tag builds only)
 
-```bash
-$ANDROID_HOME/extras/google/auto/desktop-head-unit
-```
+## Quick Troubleshooting
 
-The DHU will connect to your device and let you interact with the app in a car environment.
+- **Gradle sync errors?** — Check that JDK 21 is selected in Android Studio (File → Project Structure → SDK Location).
+- **Build fails?** — Try `./gradlew clean` followed by `./gradlew assembleDebug`.
+- **Install fails?** — Ensure USB debugging is enabled and the device is connected.
+- **App opens on phone but not TV?** — Confirm the device reports `UI_MODE_TYPE_TELEVISION`; otherwise the phone UI is launched.
 
-## Troubleshooting
-
-- **Gradle sync errors?** - Check that JDK 21 is set in Android Studio (File → Project Structure → SDK Location)
-- **Build fails?** - Try `./gradlew clean` followed by `./gradlew assembleDebug`
-- **Install fails?** - Ensure developer mode is enabled on your device and it's connected via USB
-
-See [[Troubleshooting]] for more common issues.
+See [[Troubleshooting]] for an in-depth issue list.
 
 ## Next Steps
 
 - Explore the [[Architecture]] guide to understand the codebase structure
 - Check [[Development]] for contribution guidelines
-- Review [[Features]] for a comprehensive feature list
+- Review [[Features]] for the comprehensive feature list
