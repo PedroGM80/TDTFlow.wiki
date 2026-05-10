@@ -6,66 +6,69 @@ This guide is for developers who want to contribute to TDTFlow or understand the
 
 ### Prerequisites
 
-- **Android Studio** - Ladybug or newer
-- **JDK 21** - Download from Oracle or use a package manager
-- **Git** - For cloning and version control
-- **Android SDK** - Installed with Android Studio
+- **Android Studio** — Ladybug or newer
+- **JDK 21** — required by Gradle 9 / Android Gradle Plugin 9.2
+- **Git** — for cloning and version control
+- **Android SDK** — installed with Android Studio
 
 ### Clone & Setup
 
 ```bash
-# Clone the repository
 git clone https://github.com/PedroGM80/TDTFlow.git
 cd TDTFlow
 
-# Verify JDK 21 is selected
-# In Android Studio: File → Project Structure → JDK Location
+# Verify JDK 21 is selected:
+# Android Studio → File → Project Structure → SDK Location
 ```
 
 ### Initial Build
 
 ```bash
-# Sync Gradle dependencies
-./gradlew sync
-
-# Run all tests
-./gradlew test
-
-# Build debug APK
-./gradlew assembleDebug
-
-# Install on connected device
-./gradlew installDebug
+./gradlew clean
+./gradlew test               # All unit tests
+./gradlew assembleDebug      # Build debug APK
+./gradlew installDebug       # Install on connected device
 ```
 
 ## Project Structure
 
 ```
 TDTFlow/
-├── app/                    # Presentation Layer
-│   ├── src/main/kotlin/
-│   │   ├── ui/
-│   │   │   ├── screens/    # Composable screens
-│   │   │   └── components/ # Reusable UI components
-│   │   ├── viewmodel/      # ViewModels with MVI pattern
-│   │   └── MainActivity.kt # App entry point
-│   └── src/test/
+├── app/                                # Presentation Layer
+│   └── src/
+│       ├── main/java/.../
+│       │   ├── MainActivity.kt          # Phone entry point
+│       │   ├── TvActivity.kt            # TV entry point (auto-launched)
+│       │   ├── di/                      # Hilt AppModule
+│       │   ├── navigation/              # Routes (typed), AppNavGraph
+│       │   ├── player/                  # TdtPlayer, PlayerController, PlayerState
+│       │   ├── service/                 # PlaybackService (MediaSessionService)
+│       │   └── ui/
+│       │       ├── components/          # ChannelCard, VideoPlayer, …
+│       │       ├── favorites/
+│       │       ├── mobile/              # MobileScreen + Portrait/Landscape layouts
+│       │       ├── options/             # OptionsMenuScreen + sections
+│       │       └── tv/                  # TvScreen + TV components
+│       └── testFixtures/java/...        # Shared fakes for unit + instrumented tests
 │
-├── domain/                 # Business Logic Layer (Pure Kotlin)
-│   ├── src/main/kotlin/
-│   │   ├── usecase/        # Business operations
-│   │   └── model/          # Domain models
-│   └── src/test/
+├── domain/                              # Pure Kotlin business logic
+│   └── src/main/java/.../
+│       ├── model/                       # Channel, ChannelCategory
+│       ├── repository/                  # Repository interfaces
+│       ├── usecase/                     # GetChannels, AddFavorite, GetNowPlaying …
+│       ├── tracker/                     # BrokenChannelTracker interface
+│       └── ChannelFilterLogic
 │
-├── data/                   # Data Layer
-│   ├── src/main/kotlin/
-│   │   ├── repository/     # Repository implementations
-│   │   ├── remote/         # Network (Ktor)
-│   │   ├── local/          # DataStore persistence
-│   │   └── fallback/       # Hardcoded fallback data
-│   └── src/test/
-│
-└── gradle/                 # Build scripts
+└── data/                                # Data layer
+    └── src/main/java/.../
+        ├── di/                          # NetworkModule (Hilt)
+        ├── remote/                      # Ktor client, TdtApi, ChannelMapper, MapperConstants
+        ├── local/                       # Room database, ChannelDao, ChannelEntity
+        ├── repository/                  # ChannelRepositoryImpl, FavoritesRepositoryImpl,
+        │                                # MockEpgRepositoryImpl
+        ├── fallback/                    # FallbackChannels (100+ hardcoded)
+        ├── BrokenChannelTrackerImpl
+        └── OptionsDataStore             # DataStore-backed preferences
 ```
 
 ## Code Structure & Patterns
@@ -73,33 +76,37 @@ TDTFlow/
 ### ViewModels with MVI
 
 Every screen has a ViewModel that:
-1. Exposes a `StateFlow<UiState>` for UI observation
-2. Provides `onIntent()` function for user actions
-3. Updates state through UseCase calls
 
-**Example:**
+- Exposes a `StateFlow<UiState>` observed by Compose UI
+- Provides an `onIntent()` function for user actions
+- Composes state from multiple flows using `combine` + `stateIn(WhileSubscribed(5_000))`
+- Updates state through UseCase calls
 
 ```kotlin
 @HiltViewModel
-class ChannelViewModel @Inject constructor(
-    private val getChannelsUseCase: GetChannelsUseCase
+class TdtViewModel @Inject constructor(
+    private val getChannelsUseCase: GetChannelsUseCase,
+    private val playerController: PlayerController,
+    private val favoritesRepository: FavoritesRepository
 ) : ViewModel() {
-    
-    private val _uiState = MutableStateFlow(ChannelUiState())
-    val uiState: StateFlow<ChannelUiState> = _uiState.asStateFlow()
-    
-    fun onIntent(intent: ChannelIntent) {
+
+    val uiState: StateFlow<TdtUiState> = combine(
+        filteredChannels,
+        playerController.currentChannel,
+        selectedCategory,
+        searchQuery,
+        brokenUrls
+    ) { channels, current, category, query, broken ->
+        TdtUiState(/* … */)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TdtUiState())
+
+    fun onIntent(intent: TdtIntent) {
         when (intent) {
-            is ChannelIntent.LoadChannels -> loadChannels()
-            is ChannelIntent.SelectChannel -> selectChannel(intent.channel)
-        }
-    }
-    
-    private fun loadChannels() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            val channels = getChannelsUseCase()
-            _uiState.update { it.copy(channels = channels, isLoading = false) }
+            is TdtIntent.SelectChannel    -> playerController.selectChannel(intent.channel)
+            is TdtIntent.FilterByCategory -> selectedCategory.value = intent.category
+            is TdtIntent.Search           -> searchQuery.value = intent.query
+            is TdtIntent.ToggleFavorite   -> toggleFavorite(intent.channelId)
+            else                          -> /* … */
         }
     }
 }
@@ -107,45 +114,43 @@ class ChannelViewModel @Inject constructor(
 
 ### Composable Screens
 
-Use Compose for all UI:
+Use Compose for all UI and a **typed `Route` sealed class** for navigation:
 
 ```kotlin
 @Composable
-fun ChannelsScreen(viewModel: ChannelViewModel = hiltViewModel()) {
+fun MobileScreen(viewModel: TdtViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    
-    Column {
-        ChannelList(
-            channels = state.channels,
-            onChannelClick = { channel ->
-                viewModel.onIntent(ChannelIntent.SelectChannel(channel))
-            }
-        )
-    }
+
+    PortraitLayout(
+        state = state,
+        onIntent = viewModel::onIntent
+    )
 }
 ```
 
 ### Repository Pattern
 
-Repositories abstract data sources:
+Repositories abstract data sources and live in `:data`. The contract is defined in `:domain`:
 
 ```kotlin
+// :domain
 interface ChannelRepository {
     suspend fun getChannels(): List<Channel>
-    suspend fun searchChannels(query: String): List<Channel>
+    fun observeChannels(): Flow<List<Channel>>
 }
 
+// :data
 @Singleton
 class ChannelRepositoryImpl @Inject constructor(
-    private val remoteDataSource: RemoteDataSource,
-    private val localDataSource: LocalDataSource
+    private val api: TdtApi,
+    private val dao: ChannelDao,
+    private val fallback: FallbackChannels,
+    private val mapper: ChannelMapper
 ) : ChannelRepository {
-    override suspend fun getChannels(): List<Channel> {
-        return try {
-            remoteDataSource.fetchChannels()
-        } catch (e: Exception) {
-            localDataSource.getFallbackChannels()
-        }
+    override suspend fun getChannels(): List<Channel> = try {
+        mapper.merge(remote = api.fetch(), cached = dao.getAll())
+    } catch (e: Exception) {
+        fallback.channels
     }
 }
 ```
@@ -154,111 +159,83 @@ class ChannelRepositoryImpl @Inject constructor(
 
 ### Making Changes
 
-1. **Create a feature branch**:
+1. Create a feature branch
    ```bash
    git checkout -b feature/my-feature
    ```
-
-2. **Make your changes**:
-   - Edit files in the appropriate module
-   - Follow the existing code style
-   - Add tests for new functionality
-
-3. **Test locally**:
+2. Make your changes following the existing code style
+3. Add tests for any new functionality
+4. Run the full test suite:
    ```bash
-   ./gradlew test                    # Unit tests
-   ./gradlew :app:test              # ViewModel tests
-   ./gradlew :domain:test           # UseCase tests
-   ./gradlew :data:test             # Repository tests
+   ./gradlew :app:test
+   ./gradlew :domain:test
+   ./gradlew :data:test
+   ./gradlew :app:connectedAndroidTest
    ```
-
-4. **Run Lint**:
+5. Run Lint:
    ```bash
    ./gradlew lint
    ```
-
-5. **Build Debug APK**:
+6. Build and install:
    ```bash
-   ./gradlew assembleDebug
-   ./gradlew installDebug
+   ./gradlew assembleDebug installDebug
    ```
-
-6. **Test on Device**:
-   - Verify features work correctly
-   - Check for crashes in Logcat
-   - Test different screen sizes
-
-7. **Commit & Push**:
+7. Commit & push:
    ```bash
-   git add .
    git commit -m "feat: description of changes"
    git push origin feature/my-feature
    ```
+8. Open a Pull Request, link related issues, and wait for CI checks
 
-8. **Create Pull Request**:
-   - Describe your changes
-   - Link relevant issues
-   - Wait for CI checks to pass
+### CI / CD Pipeline (GitHub Actions)
 
-### CI/CD Pipeline
+On every push / PR:
 
-On every push, GitHub Actions runs:
-1. **Lint** - Code style checks
-2. **Tests** - Unit tests in all modules
-3. **Build** - Debug APK compilation
+1. **Lint** — Codacy SARIF + Android Lint
+2. **Unit tests** + **JaCoCo** coverage upload
+3. **Release AAB** with keystore signing (`master` / `develop` / tags only)
 
 All checks must pass before merging.
 
 ## Testing Guidelines
 
-### Unit Testing
+### Unit Testing — `:domain` & `:data`
 
-Test UseCases and Repositories (domain & data layers):
+Pure Kotlin tests for UseCases, mappers, and repositories:
 
 ```kotlin
 @Test
-fun testSearchChannels() {
-    val channels = listOf(
-        Channel("1", "La 1", "tvnacional"),
-        Channel("2", "Test Channel", "test")
-    )
-    
-    val useCase = SearchChannelsUseCase(mockRepository)
-    val result = useCase("test")
-    
-    assertEquals(1, result.size)
-    assertEquals("Test Channel", result[0].name)
+fun `radio detection prefers manual override`() = runTest {
+    val dto = channelDto(format = "hls", isRadioManual = true)
+    val channel = ChannelMapper.toDomain(dto)
+    assertTrue(channel.isRadio)
 }
 ```
 
-### ViewModel Testing
+### ViewModel Testing — `:app` (unit)
 
-Test state emissions and intents:
+Use **Turbine** + **Coroutines Test** to verify state emissions:
 
 ```kotlin
 @Test
-fun testSelectChannel() = runTest {
-    val viewModel = ChannelViewModel(mockUseCase)
-    
-    viewModel.onIntent(ChannelIntent.SelectChannel(channel))
-    
-    viewModel.uiState.test {
-        assertEquals(channel, awaitItem().selectedChannel)
+fun `selecting a category filters the channel list`() = runTest {
+    val vm = TdtViewModel(fakeGetChannels, fakePlayerController, fakeFavorites)
+
+    vm.uiState.test {
+        awaitItem() // initial
+        vm.onIntent(TdtIntent.FilterByCategory(ChannelCategory.SPORTS))
+        assertEquals(ChannelCategory.SPORTS, awaitItem().selectedCategory)
     }
 }
 ```
 
-### UI Testing
-
-Test Compose layouts and interactions (manual or automated):
+### Compose UI Testing — `:app` (instrumented)
 
 ```kotlin
 @Test
-fun testChannelListDisplays() {
-    composeTestRule.setContent {
-        ChannelsScreen(viewModel)
-    }
-    
+fun mobileScreen_displaysChannelGrid() {
+    composeTestRule.setContent { MobileScreen(viewModel = fakeViewModel) }
+
     composeTestRule
         .onNodeWithText("La 1")
         .assertIsDisplayed()
@@ -266,108 +243,86 @@ fun testChannelListDisplays() {
 }
 ```
 
+Reusable **test fakes** (`FakeChannelsRepository`, `FakeFavoritesRepository`,
+`FakeBrokenChannelTracker`) and **fixtures** (`TestChannels`) live in the shared
+`testFixtures` source set to eliminate duplication between unit and instrumented tests.
+
 ## Code Style
 
 ### Naming Conventions
 
-- **Classes/Interfaces**: PascalCase
-  - `class ChannelViewModel`
-  - `interface ChannelRepository`
-
-- **Functions/Variables**: camelCase
-  - `fun getChannels()`
-  - `val selectedChannel: Channel`
-
-- **Constants**: UPPER_SNAKE_CASE
-  - `const val DEFAULT_TIMEOUT = 5000`
+- **Classes / Interfaces** — PascalCase (`ChannelViewModel`, `ChannelRepository`)
+- **Functions / Variables** — camelCase (`getChannels()`, `selectedChannel`)
+- **Constants** — UPPER_SNAKE_CASE (`DEFAULT_TIMEOUT`)
 
 ### Kotlin Best Practices
 
-- Use val over var when possible
-- Use extension functions for utility operations
-- Use data classes for models
-- Use sealed classes for restricted hierarchies
-- Avoid null pointers with nullable types
-- Use coroutines instead of threads
+- Prefer `val` over `var`
+- Use extension functions for small utilities
+- Use **data classes** for models and **sealed classes** for restricted hierarchies
+- Use coroutines + Flow instead of threads or callbacks
 
 ### Compose Best Practices
 
-- Split large composables into smaller pieces
-- Use remember for state
-- Pass lambdas instead of callbacks when possible
-- Use Modifiers correctly (chain them)
-- Key parameters when in lists
+- Split large composables into smaller, focused ones
+- Hoist state; pass lambdas instead of callback objects
+- Use `remember` and `derivedStateOf` correctly
+- Use stable keys in `LazyColumn` / `LazyGrid`
 
 ## Debugging
 
-### Using Logcat
+### Logcat
 
 ```bash
-# View all logs
-adb logcat
-
-# Filter by app
-adb logcat | grep "TDTFlow"
-
-# Filter by log level
-adb logcat *:E  # Only errors
+adb logcat | grep TDTFlow
+adb logcat *:E       # errors only
 ```
 
-### Android Studio Debugger
-
-1. Set breakpoints in code (click on line number)
-2. Run app in debug mode: Run → Debug 'app'
-3. Logcat shows breakpoint hits
-4. Use step over, step into, step out to navigate
-5. Inspect variables in Variables tab
-
-### Database Inspector
+### Player
 
 ```bash
-# View DataStore contents
-adb shell
-run-as com.example.tdtflow
-cat /data/data/com.example.tdtflow/files/datastore/preferences.pb
+adb logcat | grep -i "exoplayer\|media3\|cast"
+```
+
+### DataStore
+
+```bash
+adb shell run-as <package> cat files/datastore/preferences.pb
 ```
 
 ## Common Tasks
 
 ### Add a New Feature
 
-1. Create UseCase in domain module
-2. Create Repository in data module
-3. Implement UI Screen in app module
-4. Add ViewModel with MVI pattern
-5. Add tests at each layer
-6. Update navigation if needed
+1. Create a UseCase in `:domain`
+2. Implement / extend a Repository in `:data`
+3. Add UI screen + ViewModel in `:app`
+4. Add an `Intent` and update `onIntent()` handling
+5. Write tests at each layer
 
 ### Add a New Dependency
 
-1. Update `build.gradle.kts`
-2. Sync Gradle in Android Studio
-3. Run tests to ensure compatibility
+1. Update `gradle/libs.versions.toml`
+2. Reference the alias in the relevant `build.gradle.kts`
+3. Sync Gradle, run tests
 
 ### Fix a Bug
 
-1. Create a test that reproduces the bug
+1. Write a failing test that reproduces the bug
 2. Fix the code
-3. Verify the test passes
-4. Run full test suite
-5. Create PR with bug fix
+3. Verify the test passes and re-run the full suite
+4. Open a PR with a clear description and link the issue
 
 ## Resources
 
-- [[Architecture]] - Architecture deep dive
-- [[Features]] - Complete feature list
-- [[Troubleshooting]] - Common issues & solutions
+- [[Architecture]] — Architecture deep dive
+- [[Features]] — Complete feature list
+- [[Troubleshooting]] — Common issues & solutions
 
 ## Getting Help
 
-- Check existing issues on GitHub
-- Review pull requests for examples
-- Ask questions in GitHub Discussions
-- Review the code comments
+- Check existing GitHub issues
+- Review recent pull requests for examples
+- Open a new issue with reproduction steps and `adb logcat` output
 
----
-
-**Happy coding! 🚀**
+Happy coding! 🚀
