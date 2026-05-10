@@ -1,255 +1,255 @@
 # 🏗 Architecture
 
-TDTFlow follows **Clean Architecture** principles with the **MVI (Model-View-Intent)** pattern. This structure ensures separation of concerns, testability, and maintainability.
+TDTFlow follows **Clean Architecture** principles with the **MVI (Model-View-Intent)** pattern. This structure ensures separation of concerns, testability, and maintainability across phone, tablet, and Android TV form factors.
 
 ## Layered Architecture Overview
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│ :app (Presentation Layer)                                   │
-│ UI Components (Jetpack Compose) • ViewModels • Hilt Setup  │
-├─────────────────────────────────────────────────────────────┤
-│ :domain (Business Logic - Pure Kotlin/JVM)                 │
-│ UseCases • Domain Models • Repository Interfaces           │
-├─────────────────────────────────────────────────────────────┤
-│ :data (Data Layer)                                          │
-│ Ktor Client • DataStore • Repository Implementations       │
-│ Fallback Data • Network & Local Persistence                │
-└─────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────┐
+│ :app  (Presentation)                                             │
+│ Jetpack Compose · ViewModels (MVI) · Hilt · PlaybackService      │
+├──────────────────────────────────────────────────────────────────┤
+│ :domain  (Business Logic — pure Kotlin/JVM, javax.inject)        │
+│ UseCases · Domain Models · Repository interfaces · FilterLogic   │
+├──────────────────────────────────────────────────────────────────┤
+│ :data  (Data Layer)                                              │
+│ Ktor · RepositoryImpl · ChannelMapper · Room · DataStore         │
+└──────────────────────────────────────────────────────────────────┘
 ```
 
 ## Module Breakdown
 
-### :app (Presentation Module)
+### `:app` (Presentation)
 
-Responsible for the UI layer and user interaction handling.
+The Android module responsible for the UI and user interaction.
 
-**Key Components:**
-- **Compose UI Screens** - All user interfaces built with Jetpack Compose
-- **ViewModels** - Each screen has a ViewModel managing UI state
-- **Hilt Dependency Injection** - Setup and provision of dependencies
-- **Car Integration** - Android Auto and Automotive OS services
+**Key components**
 
-**Key Files:**
-- `ui/screens/` - Individual screen composables
-- `viewmodel/TdtViewModel.kt` - Main screen ViewModel with MVI pattern
-- `TdtCarScreen.kt` - Android Auto implementation
-- `TdtMediaService.kt` - MediaLibraryService for car platforms
+- Compose UI screens (mobile, TV, favourites, options)
+- ViewModels following the MVI pattern
+- Hilt dependency injection setup
+- `PlaybackService` (Media3 `MediaSessionService`)
+- `TdtPlayer` / `PlayerController` wrapping ExoPlayer and CastPlayer
+- Typed `Route` sealed class for Compose Navigation type-safety
 
-### :domain (Business Logic Module)
+**Key files**
 
-Pure Kotlin/JVM module with **no Android dependencies**.
+```
+app/src/main/java/.../
+├── MainActivity.kt          # Phone entry point
+├── TvActivity.kt            # TV entry point (auto-launched)
+├── di/                      # Hilt AppModule
+├── navigation/              # Routes (typed), AppNavGraph
+├── player/                  # TdtPlayer, PlayerController, PlayerState
+├── service/                 # PlaybackService (MediaSessionService)
+└── ui/
+    ├── components/          # Shared composables
+    ├── favorites/
+    ├── mobile/              # PortraitLayout, LandscapeFullscreenPlayer, …
+    ├── options/             # ThemeSection, LanguageSection, BufferSection, …
+    └── tv/                  # TvChannelBrowser, TvCategorySelector, …
+```
 
-**Key Components:**
-- **UseCases** - Application business logic
-  - `GetChannelsUseCase` - Fetch and filter channels
-  - `SearchChannelsUseCase` - Search functionality
-  - `ToggleFavoriteUseCase` - Manage favorites
-  
-- **Domain Models** - Core business objects
-  - `Channel` - TV channel representation
-  - `RadioStation` - Radio station representation
-  - `ChannelCategory` - Channel categorization
-  
-- **Repository Interfaces** - Contract for data access
-  - `ChannelRepository` - Channels and metadata
-  - `PreferencesRepository` - User settings
+### `:domain` (Business Logic)
 
-**Benefits:**
-- Easy to test (no Android context needed)
-- Reusable in other platforms (backend, CLI, etc.)
-- Clear business logic separation
+Pure Kotlin/JVM module with **no Android dependencies** (only `javax.inject`).
 
-### :data (Data Layer)
+**Key components**
+
+- **UseCases** — `GetChannelsUseCase`, `AddFavoriteUseCase`, `RemoveFavoriteUseCase`, `GetNowPlayingUseCase`, …
+- **Domain Models** — `Channel`, `ChannelCategory`
+- **Repository interfaces** — `ChannelRepository`, `FavoritesRepository`, `EpgRepository`
+- **Trackers** — `BrokenChannelTracker` interface
+- **`ChannelFilterLogic`** — Filter + search algorithm shared by mobile and TV ViewModels
+
+**Benefits**
+
+- Easy to test (no Android context required)
+- Reusable across UI surfaces (mobile / TV)
+- Clear business-logic separation
+
+### `:data` (Data Layer)
 
 Implements repositories and manages all data access.
 
-**Key Components:**
-- **Ktor HTTP Client** - Network requests for channel lists
-- **DataStore Preferences** - Persistent user settings and favorites
-- **Repository Implementations**
-  - `ChannelRepositoryImpl` - Real channel data
-  - `PreferencesRepositoryImpl` - Preferences management
-  
-- **Fallback Data** - 50+ hardcoded channels for offline resilience
-- **Error Handling** - Network failures, retries, fallbacks
+**Key components**
 
-**Key Files:**
-- `repository/` - Repository implementations
-- `remote/` - Ktor API client
-- `local/` - DataStore access
-- `fallback/` - Hardcoded fallback channels
+- **Ktor HTTP client** for the remote API
+- `ChannelMapper` + `MapperConstants` translating DTOs to domain models
+- **Room** database (`ChannelDao`, `ChannelEntity`) for caching
+- **DataStore Preferences** for user settings, favourites and player buffer mode
+- **Repository implementations** — `ChannelRepositoryImpl`, `FavoritesRepositoryImpl`, `MockEpgRepositoryImpl`
+- **FallbackChannels** — 100+ hardcoded TV + radio entries used when the API is unreachable
+- `BrokenChannelTrackerImpl`
+
+**Key files**
+
+```
+data/src/main/java/.../
+├── di/                      # NetworkModule (Hilt)
+├── remote/                  # Ktor client, TdtApi, ChannelMapper, MapperConstants
+├── local/                   # Room database, ChannelDao, ChannelEntity
+├── repository/              # ChannelRepositoryImpl, FavoritesRepositoryImpl,
+│                            # MockEpgRepositoryImpl
+├── fallback/                # FallbackChannels (100+ hardcoded)
+├── BrokenChannelTrackerImpl
+└── OptionsDataStore         # DataStore-backed preferences
+```
 
 ## MVI Pattern
 
-TDTFlow uses the **Model-View-Intent** pattern for predictable state management.
+Each ViewModel exposes a **single `StateFlow<UiState>`** and processes user actions through `onIntent()`:
+
+```kotlin
+viewModel.onIntent(TdtIntent.SelectChannel(channel))
+viewModel.onIntent(TdtIntent.FilterByCategory(ChannelCategory.SPORTS))
+viewModel.onIntent(TdtIntent.Search("cope"))
+viewModel.onIntent(TdtIntent.ToggleShowBrokenChannels)
+```
+
+State is composed reactively from multiple source flows using `combine`:
+
+```kotlin
+// Channels + category + search + brokenUrls + playerState → single TdtUiState
+combine(filteredChannels, playerController.currentChannel, selectedCategory, ...) { ... }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TdtUiState())
+```
 
 ### How MVI Works
 
 ```
 User Action → Intent → ViewModel → new State → UI renders
-    (click)   (Input)   (Process)    (Output)   (Display)
+(click)       (Input)   (Process)   (Output)    (Display)
 ```
 
-### Example Flow
+### Available Intents (excerpt)
+
+- `SelectChannel(channel)` — Select a channel to play
+- `FilterByCategory(category)` — Filter by content category
+- `Search(query)` — Search for channels / stations
+- `ToggleFavorite(channelId)` — Add / remove from favourites
+- `ToggleShowBrokenChannels` — Show or hide broken channels
+- `RevalidateChannels` — Re-test all channels marked broken
+- `SetTheme(theme)` / `SetLanguage(language)` / `SetBufferMode(mode)` — Persistent preferences
+
+## Radio Detection
+
+Streams are classified at the data layer using a multi-layer heuristic:
 
 ```kotlin
-// 1. User clicks a channel (View)
-Button(onClick = { 
-    viewModel.onIntent(TdtIntent.SelectChannel(channel))
-})
+// 1. Ambit name (e.g. "Musicales", "Populares")
+val isRadioAmbit  = ambitName.contains("Music", ignoreCase = true) || ...
 
-// 2. ViewModel receives Intent
-fun onIntent(intent: TdtIntent) {
-    when (intent) {
-        is TdtIntent.SelectChannel -> selectChannel(intent.channel)
-    }
-}
+// 2. Channel name patterns
+val isRadioName   = name.contains("Radio", ignoreCase = true) || name == "LOS40" || ...
 
-// 3. UseCase is executed, new State is created
-private fun selectChannel(channel: Channel) {
-    viewModel.uiState.update { currentState ->
-        currentState.copy(selectedChannel = channel)
-    }
-}
+// 3. Stream format
+val isRadioFormat = format == "aac" || format == "mp3"
 
-// 4. UI observes StateFlow and recomposes
-val state by viewModel.uiState.collectAsStateWithLifecycle()
-ChannelPlayer(state.selectedChannel)
+// 4. Manual override from repository (highest priority)
+val finalIsRadio  = isRadioManual ?: (isRadioAmbit || isRadioName || isRadioFormat)
 ```
 
-### Available Intents
+## Background Playback
 
-- **SelectChannel(channel)** - Select a channel to play
-- **SelectRadioStation(station)** - Select a radio station
-- **FilterByCategory(category)** - Filter by content category
-- **Search(query)** - Search for channels/stations
-- **ToggleFavorite(channelId)** - Add/remove from favorites
-- **ToggleTheme(theme)** - Change theme setting
-- **SetLanguage(language)** - Change language
-- **RetryBrokenChannel(channelId)** - Retry a failed channel
-
-## State Management
-
-Each ViewModel exposes a single `StateFlow<UiState>`:
-
-```kotlin
-data class TdtUiState(
-    val allChannels: List<Channel> = emptyList(),
-    val selectedChannel: Channel? = null,
-    val filteredChannels: List<Channel> = emptyList(),
-    val favorites: Set<String> = emptySet(),
-    val searchQuery: String = "",
-    val selectedCategory: ChannelCategory? = null,
-    val theme: Theme = Theme.SYSTEM,
-    val language: Language = Language.ES,
-    val isLoading: Boolean = false,
-    val error: String? = null
-)
+```
+User selects channel
+  → PlayerController.selectChannel(channel)
+  → TdtPlayer.play(url, channelName, channelLogo, isRadio)
+  → ExoPlayer.setMediaSource() + prepare() (skipped when Cast is active)
+  → context.startService(PlaybackService)
+  → MediaSession wraps the active player (ExoPlayer or CastPlayer)
+  → System notification with channel name + controls
+  → Audio continues when the app is backgrounded
 ```
 
-The UI observes this state using `collectAsStateWithLifecycle()` and automatically recomposes when state changes.
+## Google Cast
 
-## Dependency Injection with Hilt
-
-Hilt provides automatic dependency injection:
-
-```kotlin
-@HiltViewModel
-class TdtViewModel @Inject constructor(
-    private val getChannelsUseCase: GetChannelsUseCase,
-    private val preferencesRepository: PreferencesRepository
-) : ViewModel() {
-    // ViewModel implementation
-}
 ```
+User taps Cast button
+  → CastPlayer created with TdtMediaItemConverter
+  → onCastSessionAvailable → TdtPlayer.sessionPlayer = castPlayer
+  → PlaybackService.switchPlayer(castPlayer)
+  → MediaSession.player switched to CastPlayer
+  → TdtPlayer.isCastActive = true; CastPlayer listener attached
 
-**Hilt Modules:**
-- `RepositoryModule` - Provides repository implementations
-- `UseCaseModule` - Provides UseCase instances
-- `ClientModule` - Provides Ktor client
-- `DataStoreModule` - Provides DataStore
+User selects channel (Cast active)
+  → TdtPlayer.play() routes MediaItem to CastPlayer only
+  → TdtMediaItemConverter.toMediaQueueItem():
+       STREAM_TYPE_LIVE + UNKNOWN_DURATION (live edge, no DVR freeze)
+       MIME type from mediaItem (HLS → application/x-mpegurl,
+                                 MP3 → audio/mpeg, AAC → audio/aac)
+       MEDIA_TYPE_MOVIE / MUSIC_TRACK metadata for correct TV UI
+
+Cast session ends
+  → TdtPlayer.sessionPlayer = null → isCastActive = false
+  → PlaybackService.switchPlayer(exoPlayer) restores local playback
+  → ExoPlayer.setMediaItem(lastCastItem) using custom dataSourceFactory
+       (correct User-Agent, timeouts, cross-protocol redirects)
+```
 
 ## Data Flow
 
 ### Fetching Channels
 
 ```
-1. UI calls: viewModel.onIntent(TdtIntent.LoadChannels)
-2. ViewModel calls: getChannelsUseCase.invoke()
-3. UseCase calls: channelRepository.getChannels()
-4. Repository tries: ktor HTTP request
-5. If fails → Returns: fallback hardcoded channels
-6. UseCase returns: List<Channel>
-7. ViewModel updates: uiState with new channels
-8. UI observes: new state and recomposes
+1. UI calls:        viewModel.onIntent(TdtIntent.LoadChannels)
+2. ViewModel calls: getChannelsUseCase()
+3. UseCase calls:   channelRepository.getChannels()
+4. Repository:      parallel fetch from Ktor + Room cache
+5. Merge:           remote + cached + manual overrides (radio flag)
+6. If remote fails: fallback to hardcoded channels
+7. UseCase returns: List<Channel>
+8. ViewModel:       updates uiState
+9. UI:              observes StateFlow, recomposes
 ```
 
-### Saving Favorites
+### Saving Favourites
 
 ```
-1. UI calls: viewModel.onIntent(TdtIntent.ToggleFavorite(channelId))
-2. ViewModel calls: toggleFavoriteUseCase.invoke(channelId)
-3. UseCase calls: preferencesRepository.toggleFavorite(channelId)
-4. Repository: Updates DataStore
-5. DataStore persists: Favorite to device storage
-6. Repository emits: Updated favorites set
-7. ViewModel updates: uiState
-8. UI observes: new favorites and updates indicators
+1. UI calls:        viewModel.onIntent(TdtIntent.ToggleFavorite(channelId))
+2. UseCase calls:   favoritesRepository.toggleFavorite(channelId)
+3. DataStore:       persists favourite to device storage
+4. Repository emits updated favourites set
+5. ViewModel:       updates uiState
+6. UI:              updates favourite indicator
 ```
 
-## Media Playback Architecture
+## Dependency Injection with Hilt
 
-The `TdtPlayer` singleton manages media playback across all platforms:
-
-```
-TdtPlayer (singleton ExoPlayer instance)
-├── Phone UI → Compose PlayerView
-├── TV UI → Compose TV PlayerView
-├── Android Auto → TdtMediaService (MediaLibrarySession)
-├── Automotive OS → TdtCarScreen (CarAppService)
-└── Notifications → MediaSession controls
+```kotlin
+@HiltViewModel
+class TdtViewModel @Inject constructor(
+    private val getChannelsUseCase: GetChannelsUseCase,
+    private val playerController: PlayerController,
+    private val favoritesRepository: FavoritesRepository
+) : ViewModel()
 ```
 
-**Key Points:**
-- Single ExoPlayer instance prevents memory leaks
-- MediaSession bridges player to car platforms
-- Car platforms use MediaLibraryService and CarAppService
-- Notifications show current playback with controls
+**Hilt modules**
+
+- `AppModule` — application-wide bindings
+- `NetworkModule` — Ktor client, JSON, API
+- Repository / UseCase bindings via `@Binds` and `@Provides`
 
 ## Testing Strategy
 
-Each layer has testable components:
+Each layer is covered by tests:
 
-### Domain Layer (Unit Tests)
-- Pure Kotlin, easy to test
-- No mocks needed for simple logic
+| Module        | Test files                                                                                                    | Highlights                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `:app` (unit) | `TdtViewModelTest`, `ChannelFilterLogicTest`, `OptionsMenuViewModelTest`, `FavoritesViewModelTest`            | MVI intent handling, reactive state, filter combinations         |
+| `:app` (UI)   | `MobileScreenTest`, `FavoritesScreenTest`, `OptionsMenuScreenTest`                                            | Compose integration with locale-safe `getString()` assertions    |
+| `:domain`     | `GetChannelsUseCaseTest`, `AddFavoriteUseCaseTest`, `RemoveFavoriteUseCaseTest`, `ChannelTest`                | UseCase contracts                                                |
+| `:data`       | `ChannelRepositoryImplTest`, `ChannelMapperTest`, `FavoritesRepositoryImplTest`, `ChannelCacheTest`, …        | Parallel fetch, radio classification, deduplication, fallback    |
 
-```kotlin
-@Test
-fun testSearchChannels() {
-    val channels = listOf(channel1, channel2)
-    val result = searchUseCase.invoke("test")
-    assertEquals(1, result.size)
-}
-```
-
-### Data Layer (Unit Tests)
-- Test repository implementations
-- Mock network calls
-- Test fallback logic
-
-### Presentation Layer (UI Tests)
-- ViewModel tests with Turbine
-- Verify state emission on intents
-- Test UI interactions
+Shared **test fixtures** (`FakeChannelsRepository`, `FakeFavoritesRepository`, `FakeBrokenChannelTracker`, `TestChannels`) live in a shared `testFixtures` source set, eliminating duplication between unit and instrumented tests.
 
 ## Summary
 
 - **Clean Architecture** keeps concerns separated
-- **MVI Pattern** provides predictable state management
-- **Dependency Injection** via Hilt ensures flexibility
-- **Single Responsibility** makes code maintainable
-- **Testability** at all layers
-- **Offline First** with fallback data
-- **Multi-platform** via shared business logic
+- **MVI pattern** provides predictable state management
+- **Hilt** enables type-safe dependency injection
+- **Media3 + Cast** powers local and remote playback through a unified `PlayerController`
+- **Offline-first** through hardcoded fallback channels and Room caching
+- **Multi-form-factor** via a single domain + data layer shared by mobile and TV UIs
